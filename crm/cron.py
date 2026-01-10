@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from datetime import datetime
 import os
+from gql import gql, Client
+from gql.transport.requests import RequestsHTTPTransport
 import requests
 
 
@@ -50,32 +52,28 @@ def update_low_stock() -> None:
             f.write(f"{timestamp} - ERROR running low stock update: {exc}\n")
 
 
-def log_crm_heartbeat() -> None:
+def log_crm_heartbeat():
     """
-    Logs a heartbeat line every time it's run.
-    Optionally pings the GraphQL 'hello' field to verify responsiveness.
+    Logs a heartbeat message every time it's run.
+    Optionally queries the GraphQL hello field to verify responsiveness.
     """
+    log_path = "/tmp/crm_heartbeat_log.txt"
     timestamp = datetime.now().strftime("%d/%m/%Y-%H:%M:%S")
 
-    # Optional GraphQL health check
-    gql_status = "GQL=SKIPPED"
+    status = "GQL=SKIPPED"
     try:
-        payload = {"query": "query { hello }"}
-        resp = requests.post(GRAPHQL_URL, json=payload, timeout=5)
-        if resp.status_code == 200:
-            data = resp.json()
-            # If the endpoint responds with data.hello, we mark OK
-            if isinstance(data, dict) and data.get("data", {}).get("hello") is not None:
-                gql_status = "GQL=OK"
-            else:
-                gql_status = "GQL=BAD_RESPONSE"
+        transport = RequestsHTTPTransport(url="http://localhost:8000/graphql", verify=True, retries=3)
+        client = Client(transport=transport, fetch_schema_from_transport=False)
+
+        query = gql("query { hello }")
+        result = client.execute(query)
+
+        if isinstance(result, dict) and result.get("hello") is not None:
+            status = "GQL=OK"
         else:
-            gql_status = f"GQL=HTTP_{resp.status_code}"
+            status = "GQL=BAD_RESPONSE"
     except Exception:
-        gql_status = "GQL=ERROR"
+        status = "GQL=ERROR"
 
-    line = f"{timestamp} CRM is alive {gql_status}\n"
-
-    # Ensure append mode
-    with open(LOG_PATH, "a", encoding="utf-8") as f:
-        f.write(line)
+    with open(log_path, "a", encoding="utf-8") as f:
+        f.write(f"{timestamp} CRM is alive {status}\n")
