@@ -1,28 +1,40 @@
 import graphene
 from graphene import String, Decimal, List, Boolean, ID, Mutation, DateTime, InputObjectType
-from graphene_django import DjangoObjectType, DjangoFilterConnectionField
+from graphene_django import DjangoObjectType
+from graphene_django.filter import DjangoFilterConnectionField
 from .models import Customer, Product, Order
 from .filters import CustomerFilter, ProductFilter, OrderFilter
 from django.core.exceptions import ValidationError
 from django.db import transaction
 import re
 from datetime import datetime
+from crm.models import Product
+
+
 
 # Step 1: Define DjangoObjectTypes FIRST (before anything that uses them)
 class CustomerType(DjangoObjectType):
     class Meta:
         model = Customer
         fields = ("id", "name", "email", "phone", "created_at")
+        interfaces = (graphene.relay.Node, ) 
+        fields = "__all__"
+        filter_fields = ['first_name', 'last_name', 'email']
 
 class ProductType(DjangoObjectType):
     class Meta:
         model = Product
         fields = ("id", "name", "price", "stock")
+        interfaces = (graphene.relay.Node, )
+        fields = "__all__"
+        filter_fields = ['name', 'category']
 
 class OrderType(DjangoObjectType):
     class Meta:
         model = Order
         fields = ("id", "total_amount", "order_date")
+        interfaces = (graphene.relay.Node, )
+        fields = "__all__"
 
     customer = graphene.Field(CustomerType)
     products = graphene.List(ProductType)  # Nested for orders
@@ -244,3 +256,67 @@ class Query(graphene.ObjectType):
         order_by=String()
     )
     all_orders.resolver = resolve_all_orders
+
+   # Step 5: Mutations
+class UpdateLowStockProducts(graphene.Mutation):
+    class Arguments:
+        pass
+
+    success = graphene.Boolean()
+    message = graphene.String()
+    updated_products = graphene.List(ProductType)
+
+    @staticmethod
+    @transaction.atomic
+    def mutate(root, info):
+        low_stock_qs = Product.objects.select_for_update().filter(stock__lt=10)
+        updated = []
+        for p in low_stock_qs:
+            p.stock = (p.stock or 0) + 10
+            p.save(update_fields=["stock"])
+            updated.append(p)
+
+        return UpdateLowStockProducts(
+            success=True,
+            message=f"Updated {len(updated)} low-stock products.",
+            updated_products=updated,
+        )
+
+# Merge ALL mutations into one class
+class Mutation(graphene.ObjectType):
+    create_customer = CreateCustomer.Field()
+    bulk_create_customers = BulkCreateCustomers.Field()
+    create_product = CreateProduct.Field()
+    create_order = CreateOrder.Field()
+    update_low_stock_products = UpdateLowStockProducts.Field()
+
+# Step 6: Query Class
+class Query(graphene.ObjectType):
+    hello = String()
+
+    def resolve_hello(self, info):
+        return "Hello, GraphQL!"
+
+    all_customers = DjangoFilterConnectionField(
+        CustomerType,
+        filterset_class=CustomerFilter,
+        order_by=String(description="Order by (e.g., 'name' or '-name')")
+    )
+    all_customers.resolver = resolve_all_customers 
+
+    all_products = DjangoFilterConnectionField(
+        ProductType,
+        filterset_class=ProductFilter,
+        order_by=String()
+    )
+    all_products.resolver = resolve_all_products
+
+    all_orders = DjangoFilterConnectionField(
+        OrderType,
+        filterset_class=OrderFilter,
+        order_by=String()
+    )
+    all_orders.resolver = resolve_all_orders
+
+class Mutation(graphene.ObjectType):
+    update_low_stock_products = UpdateLowStockProducts.Field() 
