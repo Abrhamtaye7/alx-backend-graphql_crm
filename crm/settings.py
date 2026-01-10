@@ -17,7 +17,8 @@ INSTALLED_APPS = [
     'graphene_django',
     'crm',
     'django_crontab',
-    "django_celery_beat",
+    'django-crontab',
+    'django_celery_beat',
 ]
 
 GRAPHENE = {
